@@ -85,3 +85,13 @@ body:has(#lab-dark-mode) [data-testid="stTable"] :is(table,th,td) {
   .st-key-kpi_row [data-testid="stHorizontalBlock"] { flex-wrap:wrap; gap:10px; }
   .st-key-kpi_row [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] { min-width:0 !important; width:calc(50% - 5px) !important; flex:1 1 calc(50% - 5px) !important; }
 }
+
+/* Show native slider limits even when the pointer and keyboard focus are elsewhere. */
+.st-key-layer_controls [data-testid="stSliderTickBar"] {
+  opacity:1 !important;
+  transition:none;
+}
+.st-key-layer_controls [data-testid="stSliderTickBar"] p {
+  color:var(--muted) !important;
+  font-variant-numeric:tabular-nums;
+}

@@ -299,10 +299,11 @@ def main() -> None:
         elif layer == "免疫细胞浸润丰度":
             cell = st.selectbox("细胞类型", CELL_TYPES)
             values = np.asarray(data.obsm[cell_key])[:, CELL_TYPES.index(cell)]
-        st.markdown("### 双层穿透")
-        he = st.slider("H&E 病理底图透明度", 0.0, 1.0, 0.70, 0.05, disabled="spatial_meta" not in data.uns)
-        opacity = st.slider("Spot 散点不透明度", 0.1, 1.0, 0.85, 0.05)
-        radius = st.slider("Spot 散点像素半径", 4, 16, 5)
+        with st.container(key="layer_controls"):
+            st.markdown("### 双层穿透")
+            he = st.slider("H&E 病理底图透明度", 0.0, 1.0, 0.70, 0.05, disabled="spatial_meta" not in data.uns)
+            opacity = st.slider("Spot 散点不透明度", 0.1, 1.0, 0.85, 0.05)
+            radius = st.slider("Spot 散点像素半径", 4, 16, 5)
         if not uploaded:
             st.markdown("### 数据连接")
         mode = "本地独立模式" if uploaded else st.radio("统计模式", ["本地独立模式", "FastAPI 模式"], label_visibility="collapsed")
