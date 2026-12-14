@@ -26,37 +26,12 @@ from threadpoolctl import threadpool_limits
 
 from src.config_schema import PROJECT_ROOT, load_config
 from src.models.baseline import BaselineSpatialModel
+from src.spatial_metrics import percentage_abnormal_spots
 
 MODEL_KEYS = {"Baseline": ("domain_pred_baseline", "cell_proportions_pred_baseline"),
               "Spatial-GAT-AE": ("domain_pred_gat", "cell_proportions_pred_gat")}
 CELL_TYPES = ("T_cell", "B_cell", "Macrophage", "NK_cell", "Dendritic", "Tumor_Epi")
 COLORS = ["#95BCE5", "#F39DA0", "#A3C9A8", "#C4B5FD", "#FCD34D", "#94A3B8", "#F9A8D4", "#6EE7B7"]
-
-
-def percentage_abnormal_spots(coordinates: NDArray[np.floating], labels: Sequence[object],
-                              n_neighbors: int = 6) -> float:
-    """Measure spots with at least four disagreeing neighbors among exactly six.
-
-    Args:
-        coordinates: N by 2 finite pixel coordinates.
-        labels: N supervised predicted domain labels.
-        n_neighbors: Must equal six for this fixed PAS definition.
-
-    Returns:
-        Abnormal-spot fraction between zero and one; multiply by 100 for percent.
-
-    Raises:
-        ValueError: If fewer than seven spots or invalid labels/coordinates exist.
-    """
-    xy = np.asarray(coordinates, dtype=np.float64)
-    groups = np.asarray(labels)
-    if (n_neighbors != 6 or xy.ndim != 2 or xy.shape[1] != 2 or len(xy) < 7
-            or groups.shape != (len(xy),) or not np.isfinite(xy).all() or pd.isna(groups).any()):
-        raise ValueError("PAS requires >=7 finite 2D spots, complete labels and exactly six neighbors")
-    _, candidates = cKDTree(xy).query(xy, k=7, workers=1)
-    neighbors = np.vstack([row[row != i][:6] for i, row in enumerate(candidates)])
-    disagreements = (groups[neighbors] != groups[:, None]).sum(axis=1)
-    return float(np.mean(disagreements >= 4))
 
 
 def chaos_score(coordinates: NDArray[np.floating], labels: Sequence[object]) -> float:
@@ -484,7 +459,7 @@ def main() -> None:
               fingerprints, "## 分类、解卷积与空间连续性（原管线冻结输出）", markdown_table(metrics),
               "Baseline 原管线的测试 PCA 与训练 PCA 分别拟合，坐标系不同。这张主表保留真实已存储输出；跨模型迁移优劣应同时查看下文的共享训练 PCA 对照。",
               "Macro-F1 直接比较监督类别 ID，不事后重排标签。RMSE 汇总所有 Spot×6 类细胞；Pearson r 先在各细胞类型内跨 Spot 计算，再对有效类型等权平均；常量列相关性记为 NA 并排除。Cosine 为各 Spot 的六维向量余弦均值。",
-              "PAS 使用原始像素坐标的恰好 6 个近邻：至少 4 个标签不同即异常。表中为 0–1 比例。该定义与 Step 4 UI 使用对称 union-kNN 全部邻居的 PAS 不同，不能直接混用。",
+              "PAS 使用原始像素坐标的恰好 6 个近邻：至少 4 个标签不同即异常。表中为 0–1 比例。工作台和本报告使用同一 PAS 定义。",
               "CHAOS_px 按本项目指定定义，取每个簇内最近邻距离的总体标准差，再对至少 2 个 Spot 的簇等权平均；单例簇不计。它是最近邻距离变异指标，不是标准 CHAOS 的平均最近邻距离定义。均匀但分散的簇也可得到低值，应结合 PAS 与分型指标解读。",
               "## 分细胞类型解卷积", markdown_table(cells), "## 跨批次特征分布", markdown_table(batch),
               "先按共享基因顺序合并 log1p 标准化表达，拟合一个共同 30 维 PCA；校正前后均投影到这套固定基底。没有直接拼接两个独立 PCA 坐标系。",

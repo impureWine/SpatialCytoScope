@@ -14,6 +14,8 @@ from scipy import sparse
 from scipy.stats import mannwhitneyu
 from sklearn.metrics import adjusted_rand_score, normalized_mutual_info_score
 
+from src.spatial_metrics import percentage_abnormal_spots
+
 ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = Path(os.environ.get("SPATIAL_DATA_DIR", str(ROOT / "data/processed")))
 CELL_TYPES = ("T_cell", "B_cell", "Macrophage", "NK_cell", "Dendritic", "Tumor_Epi")
@@ -68,31 +70,27 @@ def model_metrics(adata: ad.AnnData, model_type: str) -> dict[str, float | None]
         model_type: Key identifying baseline or spatial_gat.
 
     Returns:
-        ARI, NMI, PAS (fraction with more than half neighbors disagreeing),
+        ARI, NMI, PAS (fraction with at least four of six neighbors disagreeing),
         edge boundary rate and cell-proportion RMSE, or null when unavailable.
     """
     domain_key, cell_key = MODEL_KEYS[model_type]
     metrics: dict[str, float | None] = dict.fromkeys(["ari", "nmi", "pas", "boundary_rate", "cell_rmse"])
-    if domain_key not in adata.obs:
+    if domain_key not in adata.obs or adata.obs[domain_key].isna().any():
         return metrics
     labels = adata.obs[domain_key].astype(str).to_numpy()
     if "domain_true" in adata.obs and not adata.obs["domain_true"].isna().any():
         truth = adata.obs["domain_true"].astype(str).to_numpy()
         metrics["ari"] = float(adjusted_rand_score(truth, labels))
         metrics["nmi"] = float(normalized_mutual_info_score(truth, labels))
+    if "spatial" in adata.obsm and adata.n_obs >= 7:
+        metrics["pas"] = percentage_abnormal_spots(adata.obsm["spatial"], labels)
     if "spatial_connectivities" in adata.obsp:
         adjacency = sparse.csr_matrix(adata.obsp["spatial_connectivities"]).copy()
         adjacency.setdiag(0)
         adjacency.eliminate_zeros()
-        adjacency.data[:] = 1
         edges = adjacency.tocoo()
-        disagree = labels[edges.row] != labels[edges.col]
-        degree = np.asarray(adjacency.sum(1)).ravel()
-        differing = np.bincount(edges.row, weights=disagree.astype(float), minlength=adata.n_obs)
-        connected = degree > 0
-        if connected.any():
-            metrics["pas"] = float(np.mean(differing[connected] > degree[connected] / 2))
-            metrics["boundary_rate"] = float(disagree.mean())
+        if edges.nnz:
+            metrics["boundary_rate"] = float(np.mean(labels[edges.row] != labels[edges.col]))
     if cell_key in adata.obsm and "cell_proportions_true" in adata.obsm:
         metrics["cell_rmse"] = float(np.sqrt(np.mean((adata.obsm[cell_key] - adata.obsm["cell_proportions_true"]) ** 2)))
     return metrics
@@ -120,7 +118,7 @@ def slice_summary(adata: ad.AnnData, slice_name: str) -> dict[str, object]:
             "gene_names": adata.var_names.tolist(), "top_svgs": svg_records(adata),
             "cell_type_names": list(CELL_TYPES), "models": metrics,
             "ari_improvement_pct": ari_change, "pas_reduction_pct": pas_reduction,
-            "pas_definition": "fraction of connected spots with >50% differently labeled spatial neighbors"}
+            "pas_definition": "fraction of spots with at least 4 of the 6 nearest spatial neighbors labeled differently"}
 
 
 def analyze_roi(adata: ad.AnnData, payload: ROIRequest, *, include_cell_proportions: bool = True) -> dict[str, object]:

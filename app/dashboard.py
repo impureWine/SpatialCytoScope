@@ -59,6 +59,22 @@ def local_summary(name: str, modified_ns: int, _data: ad.AnnData) -> dict[str, A
     return slice_summary(_data, name)
 
 
+@st.cache_data(show_spinner="正在计算 Spatial-GAT UMAP…", max_entries=4)
+def gat_umap(embedding: np.ndarray) -> np.ndarray:
+    """Project the frozen graph embeddings without fitting a prediction model.
+
+    Args:
+        embedding: Spot-by-latent-dimension matrix from Spatial-GAT.
+
+    Returns:
+        Two UMAP coordinates per Spot.
+    """
+    from umap import UMAP
+
+    return UMAP(n_neighbors=min(15, len(embedding) - 1), n_components=2,
+                random_state=42, n_jobs=1, n_epochs=100).fit_transform(embedding)
+
+
 @st.cache_data(show_spinner=False, max_entries=64)
 def local_roi(name: str, modified_ns: int, indices: tuple[int, ...], model: str,
               _data: ad.AnnData) -> dict[str, Any]:
@@ -344,14 +360,19 @@ def main() -> None:
         with st.container(border=False, key="tissue_panel"):
             st.subheader("组织切片 · 双层穿透")
             st.caption("套索或框选 Spot；清空选择后可按结构域分析。")
+            if st.button("清空圈选", key=f"clear_{key}"):
+                st.session_state["spatial_selection_revision"] = st.session_state.get("spatial_selection_revision", 0) + 1
+            selection_revision = st.session_state.get("spatial_selection_revision", 0)
             event = st.plotly_chart(spatial_figure(data, labels, values, he, opacity, radius, dark=dark),
                                     theme=None if dark else "streamlit",
-                                    key=key, on_select="rerun", selection_mode=("lasso", "box"),
+                                    key=f"{key}_{selection_revision}", on_select="rerun", selection_mode=("lasso", "box"),
                                     config={"displaylogo": False, "scrollZoom": True}, width="stretch")
         a, b = st.columns(2, gap="small")
         with a, st.container(border=False, key="umap_panel"):
             st.subheader("UMAP 表征")
-            coords = np.asarray(data.obsm["X_umap"])
+            use_gat = not uploaded and model == "spatial_gat" and "X_spatial_gat" in data.obsm and data.n_obs >= 4
+            coords = gat_umap(np.asarray(data.obsm["X_spatial_gat"])) if use_gat else np.asarray(data.obsm["X_umap"])
+            st.caption("Spatial-GAT 潜在表征" if use_gat else "表达 PCA 表征")
             figure = go.Figure()
             for i, label in enumerate(sorted(set(labels))):
                 mask = labels == label
@@ -360,8 +381,8 @@ def main() -> None:
             chart_style(figure, 210, dark=dark)
             figure.update_xaxes(visible=False)
             figure.update_yaxes(visible=False)
-            figure.update_layout(dragmode="pan", uirevision=name)
-            st.plotly_chart(figure, key=f"umap_{name}", theme=None if dark else "streamlit", width="stretch",
+            figure.update_layout(dragmode="pan", uirevision=f"{name}_{model}")
+            st.plotly_chart(figure, key=f"umap_{name}_{model}", theme=None if dark else "streamlit", width="stretch",
                             config={"displayModeBar": True, "displaylogo": False, "scrollZoom": True,
                                     "modeBarButtonsToRemove": ["select2d", "lasso2d"]})
         with b, st.container(border=False, key="svg_panel"):
@@ -444,6 +465,14 @@ def main() -> None:
                     st.table(statistics, hide_index=True)
                 else:
                     st.dataframe(statistics, hide_index=True, width="stretch")
+                export = statistics.assign(slice=slice_label, analysis=engine,
+                                           roi_spots=len(selected), background_spots=data.n_obs - len(selected))
+                for column in ("gene", "slice"):
+                    export[column] = export[column].map(
+                        lambda value: "'" + value if value.lstrip().startswith(("=", "+", "-", "@")) else value
+                    )
+                st.download_button("下载差异表达 CSV", export.to_csv(index=False).encode("utf-8-sig"),
+                                   file_name="spatialcytoscope_roi_genes.csv", mime="text/csv", on_click="ignore")
                 st.caption("双侧 Mann–Whitney U；Log2FC 基于线性归一化丰度；FDR 对全部保留基因校正。")
         if uploaded:
             return
@@ -451,7 +480,7 @@ def main() -> None:
         st.markdown('<div class="clean-card"><h3>分割边界平滑度</h3>'
                     f'<div class="boundary-row"><span>Baseline · PAS / 边界率</span><strong>{number(baseline["pas"])} / {number(baseline["boundary_rate"])}</strong></div>'
                     f'<div class="boundary-row"><span>Spatial-GAT · PAS / 边界率</span><strong>{number(gat["pas"])} / {number(gat["boundary_rate"])}</strong></div>'
-                    '<div class="kpi-note">PAS：超过半数空间近邻标签不同的 Spot 占比。数值越低，空间碎片化越少。</div></div>', unsafe_allow_html=True)
+                    '<div class="kpi-note">PAS：6 个最近邻中至少 4 个标签不同的 Spot 占比。数值越低，空间碎片化越少。</div></div>', unsafe_allow_html=True)
 
 
 if __name__ == "__main__":
