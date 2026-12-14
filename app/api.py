@@ -123,12 +123,13 @@ def slice_summary(adata: ad.AnnData, slice_name: str) -> dict[str, object]:
             "pas_definition": "fraction of connected spots with >50% differently labeled spatial neighbors"}
 
 
-def analyze_roi(adata: ad.AnnData, payload: ROIRequest) -> dict[str, object]:
+def analyze_roi(adata: ad.AnnData, payload: ROIRequest, *, include_cell_proportions: bool = True) -> dict[str, object]:
     """Compare unique ROI rows to all remaining spots without mutating data.
 
     Args:
         adata: Slice with log1p-normalized X and model cell proportions.
         payload: Validated indices and chosen prediction model.
+        include_cell_proportions: Include model-derived cell fractions when requested.
 
     Returns:
         Top eight differential genes and mean six-cell proportions. Log2FC uses
@@ -146,7 +147,7 @@ def analyze_roi(adata: ad.AnnData, payload: ROIRequest) -> dict[str, object]:
     if mask.all():
         raise ValueError("ROI must leave at least one background Spot")
     cell_key = MODEL_KEYS[payload.model_type][1]
-    if cell_key not in adata.obsm:
+    if include_cell_proportions and cell_key not in adata.obsm:
         raise ValueError("Selected model predictions are unavailable; run Step 3")
     matrix = adata.X.toarray() if sparse.issparse(adata.X) else np.asarray(adata.X)
     roi, background = matrix[mask].astype(np.float64), matrix[~mask].astype(np.float64)
@@ -162,7 +163,7 @@ def analyze_roi(adata: ad.AnnData, payload: ROIRequest) -> dict[str, object]:
     table = pd.DataFrame({"gene": adata.var_names, "log2fc": logfc, "p_value": p_values, "fdr": fdr})
     table["magnitude"] = np.abs(logfc)
     top = table.sort_values(["p_value", "magnitude", "gene"], ascending=[True, False, True]).head(8)
-    proportions = np.asarray(adata.obsm[cell_key])[mask].mean(0)
+    proportions = np.asarray(adata.obsm[cell_key])[mask].mean(0) if include_cell_proportions else []
     return {"n_roi": int(mask.sum()), "n_background": int((~mask).sum()),
             "model_type": payload.model_type, "spot_indices": indices.tolist(),
             "differential_genes": top.drop(columns="magnitude").to_dict("records"),

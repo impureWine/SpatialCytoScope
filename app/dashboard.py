@@ -24,6 +24,7 @@ from PIL import Image
 from scipy import sparse
 
 from app.api import CELL_TYPES, DATA_DIR, MODEL_KEYS, ROIRequest, analyze_roi, slice_summary, svg_records
+from app.upload_analysis import analyze_upload
 
 PALETTE = ["#95BCE5", "#F39DA0", "#A3C9A8", "#C4B5FD", "#FCD34D", "#94A3B8", "#F9A8D4", "#6EE7B7"]
 CONTINUOUS = [[0, "#F1F5F9"], [0.5, "#95BCE5"], [1, "#F39DA0"]]
@@ -165,9 +166,8 @@ def spatial_figure(data: ad.AnnData, labels: np.ndarray, values: np.ndarray | No
     Returns:
         Equal-aspect spatial figure with pixel-aligned reversed Y axis.
     """
-    meta = data.uns["spatial_meta"]
-    image = np.asarray(meta["hires_image"], dtype=np.uint8)
-    coords = np.asarray(data.obsm["spatial"], dtype=float) * float(meta["scalefactor"])
+    meta = data.uns.get("spatial_meta", {})
+    coords = np.asarray(data.obsm["spatial"], dtype=float) * float(meta.get("scalefactor", 1))
     figure = go.Figure()
     if values is None:
         for index, label in enumerate(sorted(set(labels), key=str)):
@@ -182,14 +182,19 @@ def spatial_figure(data: ad.AnnData, labels: np.ndarray, values: np.ndarray | No
                          marker={"color": values, "colorscale": CONTINUOUS, "size": radius * 2,
                                  "opacity": spot_opacity, "colorbar": {"thickness": 9, "len": 0.7}},
                          hovertemplate="Spot %{customdata[0]} · %{customdata[1]}<br>丰度 %{marker.color:.3f}<extra></extra>"))
-    height, width = image.shape[:2]
-    figure.add_layout_image(source=image_source(image.tobytes(), image.shape), xref="x", yref="y", x=0, y=0,
-                            sizex=width, sizey=height, xanchor="left", yanchor="top", sizing="stretch", opacity=he_opacity, layer="below")
+    if "hires_image" in meta:
+        image = np.asarray(meta["hires_image"], dtype=np.uint8)
+        height, width = image.shape[:2]
+        figure.add_layout_image(source=image_source(image.tobytes(), image.shape), xref="x", yref="y", x=0, y=0,
+                                sizex=width, sizey=height, xanchor="left", yanchor="top", sizing="stretch", opacity=he_opacity, layer="below")
+        lower = np.minimum(0, coords.min(axis=0))
+        upper = np.maximum([width, height], coords.max(axis=0) + 8)
+    else:
+        padding = np.maximum(np.ptp(coords, axis=0) * 0.03, 1)
+        lower, upper = coords.min(axis=0) - padding, coords.max(axis=0) + padding
     chart_style(figure, 420, dark=dark)
-    xmax = max(float(width), float(coords[:, 0].max()) + 8)
-    ymax = max(float(height), float(coords[:, 1].max()) + 8)
-    figure.update_xaxes(range=[0, xmax], showgrid=False, zeroline=False, visible=False, constrain="domain")
-    figure.update_yaxes(range=[ymax, 0], showgrid=False, zeroline=False, visible=False, scaleanchor="x", scaleratio=1)
+    figure.update_xaxes(range=[lower[0], upper[0]], showgrid=False, zeroline=False, visible=False, constrain="domain")
+    figure.update_yaxes(range=[upper[1], lower[1]], showgrid=False, zeroline=False, visible=False, scaleanchor="x", scaleratio=1)
     figure.update_layout(dragmode="lasso", clickmode="event+select", uirevision="spatial",
                          selectionrevision="spatial", margin={"l": 0, "r": 0, "t": 0, "b": 25})
     return figure
@@ -241,21 +246,50 @@ def main() -> None:
         css = (ROOT / "app/assets/style.css").read_text(encoding="utf-8")
         st.html(f"<style>{css}</style>{marker}")
         st.caption("空间转录组 · 组织微区解析")
-        slice_label = st.selectbox("切片", ["Train · Batch 1", "Test · Batch 2"])
-        name = "slice_train" if slice_label.startswith("Train") else "slice_test"
-        engine = st.selectbox("算法引擎", ["Spatial-GAT-AE", "Baseline"])
-        model = "spatial_gat" if engine == "Spatial-GAT-AE" else "baseline"
-        layer = st.selectbox("图层着色", ["结构域分型", "单基因表达热图", "免疫细胞浸润丰度"])
-        path = DATA_DIR / f"{name}.h5ad"
-        if not path.is_file():
-            st.error("切片尚未就绪，请先完成 Step 1–3 数据管线。")
-            st.stop()
-        stamp = path.stat().st_mtime_ns
-        data = local_slice(str(path), stamp)
-        domain_key, cell_key = MODEL_KEYS[model]
-        if domain_key not in data.obs or cell_key not in data.obsm:
-            st.error("缺少模型预测，请先运行 Step 3。")
-            st.stop()
+        source = st.segmented_control("数据来源", ["示例切片", "上传数据"], default="示例切片", required=True)
+        uploaded = source == "上传数据"
+        if uploaded:
+            file = st.file_uploader("空间转录组切片", type=["h5ad"],
+                                    help="需要空间坐标和原始计数。H&E 底图可选。文件上限 100 MB。")
+            if file is None:
+                st.session_state.pop("uploaded_slice", None)
+                st.session_state.pop("upload_roi", None)
+                st.stop()
+            if st.button("分析切片", type="primary"):
+                st.session_state.pop("uploaded_slice", None)
+                st.session_state.pop("upload_roi", None)
+                with st.spinner("正在质控、聚类并计算空间高变基因…"):
+                    try:
+                        st.session_state["uploaded_slice"] = (file.file_id, analyze_upload(file))
+                    except (ValueError, RuntimeError, OSError) as error:
+                        st.error(str(error))
+            analyzed = st.session_state.get("uploaded_slice")
+            if analyzed is None or analyzed[0] != file.file_id:
+                st.info("选择 H5AD 后，点击「分析切片」。")
+                st.stop()
+            data, name, stamp = analyzed[1], file.file_id, 0
+            slice_label, engine, model = file.name, "Leiden 无监督聚类", "spatial_gat"
+            domain_key, cell_key = "leiden_pca", ""
+            st.caption("聚类依据上传数据的表达特征。")
+        else:
+            slice_label = st.selectbox("切片", ["Train · Batch 1", "Test · Batch 2"])
+            name = "slice_train" if slice_label.startswith("Train") else "slice_test"
+            engine = st.selectbox("算法引擎", ["Spatial-GAT-AE", "Baseline"])
+            model = "spatial_gat" if engine == "Spatial-GAT-AE" else "baseline"
+            path = DATA_DIR / f"{name}.h5ad"
+            if not path.is_file():
+                st.error("切片尚未就绪，请先完成 Step 1–3 数据管线。")
+                st.stop()
+            stamp = path.stat().st_mtime_ns
+            data = local_slice(str(path), stamp)
+            domain_key, cell_key = MODEL_KEYS[model]
+            if domain_key not in data.obs or cell_key not in data.obsm:
+                st.error("缺少模型预测，请先运行 Step 3。")
+                st.stop()
+        layers = ["无监督聚类" if uploaded else "结构域分型", "单基因表达热图"]
+        if not uploaded:
+            layers.append("免疫细胞浸润丰度")
+        layer = st.selectbox("图层着色", layers)
         values = None
         if layer == "单基因表达热图":
             genes = data.var_names.tolist()
@@ -266,14 +300,15 @@ def main() -> None:
             cell = st.selectbox("细胞类型", CELL_TYPES)
             values = np.asarray(data.obsm[cell_key])[:, CELL_TYPES.index(cell)]
         st.markdown("### 双层穿透")
-        he = st.slider("H&E 病理底图透明度", 0.0, 1.0, 0.70, 0.05)
+        he = st.slider("H&E 病理底图透明度", 0.0, 1.0, 0.70, 0.05, disabled="spatial_meta" not in data.uns)
         opacity = st.slider("Spot 散点不透明度", 0.1, 1.0, 0.85, 0.05)
         radius = st.slider("Spot 散点像素半径", 4, 16, 5)
-        st.markdown("### 数据连接")
-        mode = st.radio("统计模式", ["本地独立模式", "FastAPI 模式"], label_visibility="collapsed")
+        if not uploaded:
+            st.markdown("### 数据连接")
+        mode = "本地独立模式" if uploaded else st.radio("统计模式", ["本地独立模式", "FastAPI 模式"], label_visibility="collapsed")
         api_url = st.text_input("API 地址", os.environ.get("SPATIAL_API_URL", "http://127.0.0.1:8000")) if mode == "FastAPI 模式" else ""
-        st.caption("模拟 H&E / 合成切片" if "simulation" in data.uns else "组织病理切片")
-    summary = local_summary(name, stamp, data)
+        st.caption("模拟 H&E / 合成切片" if "simulation" in data.uns else "上传切片 · 本地分析")
+    summary = slice_summary(data, name) if uploaded else local_summary(name, stamp, data)
     if mode == "FastAPI 模式":
         try:
             summary = api_json(api_url, f"/api/v1/slice/{name}/summary")
@@ -291,6 +326,9 @@ def main() -> None:
             ("空间高变基因", str(len(summary["top_svgs"])), "Moran’s I 排名记录数"),
             ("Spatial-GAT 结构域 ARI", number(gat["ari"]), f"相比 Baseline {number(summary['ari_improvement_pct'], True)}"),
             ("空间噪点率 PAS 降幅", number(summary["pas_reduction_pct"], True), "相比 Baseline · 负值表示升高")]
+    if uploaded:
+        kpis[2:] = [("Leiden 簇", str(data.obs[domain_key].nunique()), "表达特征聚类"),
+                    ("质控前 Spot", str(data.uns["preprocessing"]["input_spots"]), "上传切片")]
     with st.container(key="kpi_row"):
         kpi_columns = st.columns(4)
     for column, (label, value, note) in zip(kpi_columns, kpis):
@@ -321,7 +359,10 @@ def main() -> None:
             chart_style(figure, 210, dark=dark)
             figure.update_xaxes(visible=False)
             figure.update_yaxes(visible=False)
-            st.plotly_chart(figure, key="umap", theme=None if dark else "streamlit", width="stretch", config={"displayModeBar": False})
+            figure.update_layout(dragmode="pan", uirevision=name)
+            st.plotly_chart(figure, key=f"umap_{name}", theme=None if dark else "streamlit", width="stretch",
+                            config={"displayModeBar": True, "displaylogo": False, "scrollZoom": True,
+                                    "modeBarButtonsToRemove": ["select2d", "lasso2d"]})
         with b, st.container(border=False, key="svg_panel"):
             st.subheader("Moran’s I · Top 10")
             records = svg_records(data)[:10][::-1]
@@ -336,28 +377,40 @@ def main() -> None:
             selected = selected_indices(event, data.n_obs)
             if not selected:
                 domains = sorted(set(labels), key=str)
-                choice = st.selectbox("选择结构域作为 ROI", domains, format_func=lambda value: domain_title(value, data), key=f"roi_{name}_{model}")
+                choice = st.selectbox("选择聚类作为 ROI" if uploaded else "选择结构域作为 ROI", domains, format_func=lambda value: domain_title(value, data), key=f"roi_{name}_{model}")
                 selected = np.flatnonzero(labels == choice).tolist()
             if not selected or len(selected) >= data.n_obs:
                 st.info("请选择部分 Spot，至少保留一个背景 Spot 以计算差异表达。")
                 return
             st.caption(f"ROI {len(selected):,} Spots / 背景 {data.n_obs - len(selected):,} Spots")
             try:
-                if mode == "FastAPI 模式":
+                if uploaded:
+                    query = (name, tuple(selected))
+                    cached = st.session_state.get("upload_roi")
+                    if cached is None or cached[0] != query:
+                        payload = ROIRequest(spot_indices=selected)
+                        cached = (query, analyze_roi(data, payload, include_cell_proportions=False))
+                        st.session_state["upload_roi"] = cached
+                    result = cached[1]
+                elif mode == "FastAPI 模式":
                     result = api_json(api_url, f"/api/v1/slice/{name}/roi_analysis", {"spot_indices": selected, "model_type": model})
                 else:
                     result = local_roi(name, stamp, tuple(selected), model, data)
             except (URLError, HTTPError, ValueError) as error:
+                if uploaded:
+                    st.error(f"微区分析未完成：{error}")
+                    return
                 st.warning(f"API 微区统计不可用，使用本地计算：{error}")
                 result = local_roi(name, stamp, tuple(selected), model, data)
-            st.markdown("### 免疫细胞浸润")
-            fractions = [result["cell_proportions"][name] for name in CELL_TYPES]
-            radar = chart_style(go.Figure(go.Scatterpolar(r=fractions + fractions[:1], theta=list(CELL_TYPES) + [CELL_TYPES[0]],
-                                      fill="toself", fillcolor="rgba(149,188,229,0.25)", line={"color": PALETTE[0], "width": 2}, name="ROI 平均比例")), 235, dark=dark)
-            radar.update_layout(polar={"radialaxis": {"range": [0, max(0.3, max(fractions) * 1.15)], "tickformat": ".0%", "nticks": 4},
-                                       "angularaxis": {"tickfont": {"size": 11}}}, showlegend=False,
-                                margin={"l": 52, "r": 52, "t": 20, "b": 20})
-            st.plotly_chart(radar, key="radar", theme=None if dark else "streamlit", width="stretch", config={"displayModeBar": False})
+            if not uploaded:
+                st.markdown("### 免疫细胞浸润")
+                fractions = list(result["cell_proportions"].values())
+                radar = chart_style(go.Figure(go.Scatterpolar(r=fractions + fractions[:1], theta=list(CELL_TYPES) + [CELL_TYPES[0]],
+                                          fill="toself", fillcolor="rgba(149,188,229,0.25)", line={"color": PALETTE[0], "width": 2}, name="ROI 平均比例")), 235, dark=dark)
+                radar.update_layout(polar={"radialaxis": {"range": [0, max(0.3, max(fractions, default=0) * 1.15)], "tickformat": ".0%", "nticks": 4},
+                                           "angularaxis": {"tickfont": {"size": 11}}}, showlegend=False,
+                                    margin={"l": 52, "r": 52, "t": 20, "b": 20})
+                st.plotly_chart(radar, key="radar", theme=None if dark else "streamlit", width="stretch", config={"displayModeBar": False})
             st.markdown("### ROI 差异基因")
             candidates = [row["gene"] for row in result["differential_genes"]]
             show_genes = st.multiselect("查看表达分布", candidates, default=candidates[:4], key=f"violin_{name}_{model}")
@@ -381,6 +434,8 @@ def main() -> None:
                 else:
                     st.dataframe(statistics, hide_index=True, width="stretch")
                 st.caption("双侧 Mann–Whitney U；Log2FC 基于线性归一化丰度；FDR 对全部保留基因校正。")
+        if uploaded:
+            return
         baseline = summary["models"]["baseline"]
         st.markdown('<div class="clean-card"><h3>分割边界平滑度</h3>'
                     f'<div class="boundary-row"><span>Baseline · PAS / 边界率</span><strong>{number(baseline["pas"])} / {number(baseline["boundary_rate"])}</strong></div>'
