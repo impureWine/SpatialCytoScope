@@ -24,8 +24,8 @@ h3 { font-size:.95rem !important; font-weight:600 !important; }
 [data-baseweb="tag"] { background-color:#EEF4FA !important; color:#0F172A !important; }
 [data-baseweb="tag"] span { color:#0F172A !important; }
 [role="slider"] { background-color:#95BCE5 !important; }
-.stSlider [data-baseweb="slider"] > div > div { background:#95BCE5 !important; }
-.stSlider [data-baseweb="slider"] > div > div > div:last-child { background:#95BCE5 !important; }
+.stSlider [data-baseweb="slider"] > div > div:not([data-testid="stSliderTickBar"]) { background:#95BCE5 !important; }
+.stSlider [data-baseweb="slider"] > div > div:not([data-testid="stSliderTickBar"]) > div:last-child { background:#95BCE5 !important; }
 .stSlider [data-testid="stSliderThumbValue"] { color:#334155 !important; }
 label[data-baseweb="radio"]:has(input:checked) > div:first-child { background-color:#95BCE5 !important; }
 .stApp p, .stApp label, .stApp input, .stApp select { font-family:"Segoe UI","Microsoft YaHei",sans-serif; font-variant-numeric:tabular-nums; }
@@ -90,6 +90,10 @@ body:has(#lab-dark-mode) [data-testid="stTable"] :is(table,th,td) {
 .st-key-layer_controls [data-testid="stSliderTickBar"] {
   opacity:1 !important;
   transition:none;
+}
+.st-key-layer_controls .stSlider [data-testid="stSliderTickBar"],
+.st-key-layer_controls .stSlider [data-testid="stSliderTickBar"] [data-testid="stMarkdownContainer"] {
+  background:transparent !important;
 }
 .st-key-layer_controls [data-testid="stSliderTickBar"] p {
   color:var(--muted) !important;
