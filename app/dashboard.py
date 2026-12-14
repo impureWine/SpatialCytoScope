@@ -28,6 +28,8 @@ from app.upload_analysis import analyze_upload
 
 PALETTE = ["#95BCE5", "#F39DA0", "#A3C9A8", "#C4B5FD", "#FCD34D", "#94A3B8", "#F9A8D4", "#6EE7B7"]
 CONTINUOUS = [[0, "#F1F5F9"], [0.5, "#95BCE5"], [1, "#F39DA0"]]
+EXPLORATION_CHART_CONFIG = {"displayModeBar": True, "displaylogo": False, "scrollZoom": True,
+                            "modeBarButtonsToRemove": ["select2d", "lasso2d"]}
 
 
 @st.cache_resource(show_spinner="正在读取切片…")
@@ -383,16 +385,17 @@ def main() -> None:
             figure.update_yaxes(visible=False)
             figure.update_layout(dragmode="pan", uirevision=f"{name}_{model}")
             st.plotly_chart(figure, key=f"umap_{name}_{model}", theme=None if dark else "streamlit", width="stretch",
-                            config={"displayModeBar": True, "displaylogo": False, "scrollZoom": True,
-                                    "modeBarButtonsToRemove": ["select2d", "lasso2d"]})
+                            config=EXPLORATION_CHART_CONFIG)
         with b, st.container(border=False, key="svg_panel"):
             st.subheader("Moran’s I · Top 10")
             records = svg_records(data)[:10][::-1]
             figure = chart_style(go.Figure(go.Bar(x=[r["morans_i"] for r in records], y=[r["gene"] for r in records],
                                                  orientation="h", marker_color=PALETTE[0])), 210, dark=dark)
-            figure.update_layout(margin={"l": 0, "r": 5, "t": 5, "b": 20})
+            figure.update_layout(margin={"l": 0, "r": 5, "t": 28, "b": 20},
+                                 dragmode="pan", uirevision=name)
             figure.update_xaxes(title=None, showgrid=False)
-            st.plotly_chart(figure, key="svg", theme=None if dark else "streamlit", width="stretch", config={"displayModeBar": False})
+            st.plotly_chart(figure, key=f"svg_{name}", theme=None if dark else "streamlit", width="stretch",
+                            config=EXPLORATION_CHART_CONFIG)
     with right:
         with st.container(border=False, key="roi_panel"):
             st.subheader("微区深度解析")
