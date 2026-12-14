@@ -113,18 +113,21 @@ def image_source(image_bytes: bytes, shape: tuple[int, ...]) -> str:
     return "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode()
 
 
-def chart_style(figure: go.Figure, height: int = 240) -> go.Figure:
+def chart_style(figure: go.Figure, height: int = 240, *, dark: bool = False) -> go.Figure:
     """Apply consistent quiet chart typography and surfaces.
 
     Args:
         figure: Plotly figure to style.
         height: Chart height in CSS pixels.
+        dark: Use dark surfaces and light chart text.
 
     Returns:
         Styled figure.
     """
-    figure.update_layout(template="plotly_white", height=height, paper_bgcolor="#FFFFFF", plot_bgcolor="#FFFFFF",
-                         font={"family": "Segoe UI, Microsoft YaHei, sans-serif", "size": 12, "color": "#0F172A"},
+    surface, ink = ("#191919", "#F1F5F9") if dark else ("#FFFFFF", "#0F172A")
+    figure.update_layout(template="plotly_dark" if dark else "plotly_white", height=height,
+                         paper_bgcolor=surface, plot_bgcolor=surface,
+                         font={"family": "Segoe UI, Microsoft YaHei, sans-serif", "size": 12, "color": ink},
                          margin={"l": 12, "r": 12, "t": 12, "b": 20},
                          legend={"orientation": "h", "y": -0.07, "x": 0, "font": {"size": 11}})
     return figure
@@ -147,7 +150,7 @@ def domain_title(label: str, data: ad.AnnData) -> str:
 
 
 def spatial_figure(data: ad.AnnData, labels: np.ndarray, values: np.ndarray | None,
-                   he_opacity: float, spot_opacity: float, radius: int) -> go.Figure:
+                   he_opacity: float, spot_opacity: float, radius: int, *, dark: bool = False) -> go.Figure:
     """Create registered histology and selectable WebGL spot layers.
 
     Args:
@@ -157,6 +160,7 @@ def spatial_figure(data: ad.AnnData, labels: np.ndarray, values: np.ndarray | No
         he_opacity: Background image opacity.
         spot_opacity: Scatter opacity.
         radius: Spot radius in CSS pixels; Plotly receives twice this size.
+        dark: Use dark chart surfaces while preserving tissue image colors.
 
     Returns:
         Equal-aspect spatial figure with pixel-aligned reversed Y axis.
@@ -181,7 +185,7 @@ def spatial_figure(data: ad.AnnData, labels: np.ndarray, values: np.ndarray | No
     height, width = image.shape[:2]
     figure.add_layout_image(source=image_source(image.tobytes(), image.shape), xref="x", yref="y", x=0, y=0,
                             sizex=width, sizey=height, xanchor="left", yanchor="top", sizing="stretch", opacity=he_opacity, layer="below")
-    chart_style(figure, 420)
+    chart_style(figure, 420, dark=dark)
     xmax = max(float(width), float(coords[:, 0].max()) + 8)
     ymax = max(float(height), float(coords[:, 1].max()) + 8)
     figure.update_xaxes(range=[0, xmax], showgrid=False, zeroline=False, visible=False, constrain="domain")
@@ -230,9 +234,12 @@ def number(value: float | None, percent: bool = False) -> str:
 def main() -> None:
     """Render slice controls, dual-layer pathology and responsive ROI analysis."""
     st.set_page_config(page_title="SpatialCytoScope · 空间微区工作台", layout="wide", initial_sidebar_state="auto")
-    st.markdown(f"<style>{(ROOT / 'app/assets/style.css').read_text(encoding='utf-8')}</style>", unsafe_allow_html=True)
     with st.sidebar:
         st.markdown("## SpatialCytoScope")
+        dark = st.toggle("深色模式", key="dark_mode")
+        marker = '<span id="lab-dark-mode" hidden></span>' if dark else ""
+        css = (ROOT / "app/assets/style.css").read_text(encoding="utf-8")
+        st.html(f"<style>{css}</style>{marker}")
         st.caption("空间转录组 · 组织微区解析")
         slice_label = st.selectbox("切片", ["Train · Batch 1", "Test · Batch 2"])
         name = "slice_train" if slice_label.startswith("Train") else "slice_test"
@@ -298,7 +305,8 @@ def main() -> None:
         with st.container(border=False, key="tissue_panel"):
             st.subheader("组织切片 · 双层穿透")
             st.caption("套索或框选 Spot；清空选择后可按结构域分析。")
-            event = st.plotly_chart(spatial_figure(data, labels, values, he, opacity, radius),
+            event = st.plotly_chart(spatial_figure(data, labels, values, he, opacity, radius, dark=dark),
+                                    theme=None if dark else "streamlit",
                                     key=key, on_select="rerun", selection_mode=("lasso", "box"),
                                     config={"displaylogo": False, "scrollZoom": True}, width="stretch")
         a, b = st.columns(2, gap="small")
@@ -310,18 +318,18 @@ def main() -> None:
                 mask = labels == label
                 figure.add_trace(go.Scattergl(x=coords[mask, 0], y=coords[mask, 1], mode="markers", name=label,
                                  marker={"size": 4, "color": PALETTE[i % len(PALETTE)], "opacity": 0.8}, showlegend=False))
-            chart_style(figure, 210)
+            chart_style(figure, 210, dark=dark)
             figure.update_xaxes(visible=False)
             figure.update_yaxes(visible=False)
-            st.plotly_chart(figure, key="umap", width="stretch", config={"displayModeBar": False})
+            st.plotly_chart(figure, key="umap", theme=None if dark else "streamlit", width="stretch", config={"displayModeBar": False})
         with b, st.container(border=False, key="svg_panel"):
             st.subheader("Moran’s I · Top 10")
             records = svg_records(data)[:10][::-1]
             figure = chart_style(go.Figure(go.Bar(x=[r["morans_i"] for r in records], y=[r["gene"] for r in records],
-                                                 orientation="h", marker_color=PALETTE[0])), 210)
+                                                 orientation="h", marker_color=PALETTE[0])), 210, dark=dark)
             figure.update_layout(margin={"l": 0, "r": 5, "t": 5, "b": 20})
             figure.update_xaxes(title=None, showgrid=False)
-            st.plotly_chart(figure, key="svg", width="stretch", config={"displayModeBar": False})
+            st.plotly_chart(figure, key="svg", theme=None if dark else "streamlit", width="stretch", config={"displayModeBar": False})
     with right:
         with st.container(border=False, key="roi_panel"):
             st.subheader("微区深度解析")
@@ -345,11 +353,11 @@ def main() -> None:
             st.markdown("### 免疫细胞浸润")
             fractions = [result["cell_proportions"][name] for name in CELL_TYPES]
             radar = chart_style(go.Figure(go.Scatterpolar(r=fractions + fractions[:1], theta=list(CELL_TYPES) + [CELL_TYPES[0]],
-                                      fill="toself", fillcolor="rgba(149,188,229,0.25)", line={"color": PALETTE[0], "width": 2}, name="ROI 平均比例")), 235)
+                                      fill="toself", fillcolor="rgba(149,188,229,0.25)", line={"color": PALETTE[0], "width": 2}, name="ROI 平均比例")), 235, dark=dark)
             radar.update_layout(polar={"radialaxis": {"range": [0, max(0.3, max(fractions) * 1.15)], "tickformat": ".0%", "nticks": 4},
                                        "angularaxis": {"tickfont": {"size": 11}}}, showlegend=False,
                                 margin={"l": 52, "r": 52, "t": 20, "b": 20})
-            st.plotly_chart(radar, key="radar", width="stretch", config={"displayModeBar": False})
+            st.plotly_chart(radar, key="radar", theme=None if dark else "streamlit", width="stretch", config={"displayModeBar": False})
             st.markdown("### ROI 差异基因")
             candidates = [row["gene"] for row in result["differential_genes"]]
             show_genes = st.multiselect("查看表达分布", candidates, default=candidates[:4], key=f"violin_{name}_{model}")
@@ -363,11 +371,15 @@ def main() -> None:
                     violin.add_trace(go.Violin(x=np.tile(show_genes, int(rows.sum())), y=expression[rows].ravel(), name=name_group,
                                      side=side, line_color=color, fillcolor=color, opacity=0.7, points=False, meanline_visible=True,
                                      scalemode="width", spanmode="hard"))
-                chart_style(violin, 220)
+                chart_style(violin, 220, dark=dark)
                 violin.update_layout(violinmode="overlay", yaxis_title="log1p 表达")
-                st.plotly_chart(violin, key="violin", width="stretch", config={"displayModeBar": False})
+                st.plotly_chart(violin, key="violin", theme=None if dark else "streamlit", width="stretch", config={"displayModeBar": False})
             with st.expander("Top 8 差异表达统计"):
-                st.dataframe(pd.DataFrame(result["differential_genes"]), hide_index=True, width="stretch")
+                statistics = pd.DataFrame(result["differential_genes"])
+                if dark:
+                    st.table(statistics, hide_index=True)
+                else:
+                    st.dataframe(statistics, hide_index=True, width="stretch")
                 st.caption("双侧 Mann–Whitney U；Log2FC 基于线性归一化丰度；FDR 对全部保留基因校正。")
         baseline = summary["models"]["baseline"]
         st.markdown('<div class="clean-card"><h3>分割边界平滑度</h3>'

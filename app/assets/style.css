@@ -1,6 +1,6 @@
 :root { --ground:#F8FAFC; --surface:#FFFFFF; --ink:#0F172A; --muted:#475569; --line:#E2E8F0; --blue:#95BCE5; }
 .stApp { background-color:#F8FAFC; color:#0F172A; }
-#MainMenu, footer, [data-testid="stToolbar"] { visibility:hidden; }
+#MainMenu, footer, [data-testid="stMainMenu"], [data-testid="stAppDeployButton"] { visibility:hidden; }
 html, body, [class*="css"], .stApp { font-family:"Segoe UI","Microsoft YaHei",sans-serif; }
 .block-container { max-width:1800px; padding:4rem 1.75rem 2rem; }
 [data-testid="stSidebar"] { background:#FFFFFF; border-right:1px solid #E2E8F0; }
@@ -33,6 +33,46 @@ label[data-baseweb="radio"]:has(input:checked) > div:first-child { background-co
 [data-testid="stPlotlyChart"] { overflow:hidden; }
 [data-testid="stCaptionContainer"] { color:var(--muted); }
 button:focus-visible, input:focus-visible { outline:2px solid #95BCE5 !important; outline-offset:2px; }
+body:has(#lab-dark-mode) {
+  color-scheme: dark;
+  --ground:#101010;
+  --surface:#191919;
+  --ink:#F1F5F9;
+  --muted:#B8C0CA;
+  --line:#383838;
+  --control:#252525;
+}
+body:has(#lab-dark-mode) :is(.stApp, [data-testid="stHeader"]) {
+  background:var(--ground);
+  color:var(--ink);
+}
+body:has(#lab-dark-mode) :is([data-testid="stSidebar"], .clean-card, .kpi-card,
+                            .st-key-tissue_panel, .st-key-roi_panel, .st-key-umap_panel, .st-key-svg_panel) {
+  background:var(--surface);
+  color:var(--ink);
+  border-color:var(--line);
+}
+body:has(#lab-dark-mode) :is(.stApp, [data-baseweb="popover"]) :is(h1,h2,h3,p,label,input,button,summary,li,th,td) {
+  color:var(--ink);
+}
+body:has(#lab-dark-mode) :is([data-testid="stHeader"], [data-testid="stSidebar"]) button span {
+  color:var(--ink);
+}
+body:has(#lab-dark-mode) :is(.lab-nav p, [data-testid="stCaptionContainer"] p,
+                            [data-testid="stSliderThumbValue"] p) { color:var(--muted); }
+body:has(#lab-dark-mode) :is([data-baseweb="select"] > div, [data-baseweb="input"],
+                            [data-baseweb="input"] > div, [data-baseweb="menu"],
+                            [data-baseweb="popover"] > div, .delta-badge) {
+  background:var(--control);
+  color:var(--ink);
+  border-color:var(--line);
+}
+body:has(#lab-dark-mode) [role="option"]:is(:hover,[aria-selected="true"]) { background:#343434; }
+body:has(#lab-dark-mode) [data-testid="stExpander"] details { border-color:var(--line); }
+body:has(#lab-dark-mode) [data-testid="stTable"] :is(table,th,td) {
+  background:var(--surface);
+  border-color:var(--line);
+}
 @media(max-width:1100px) {
   .st-key-workspace > [data-testid="stHorizontalBlock"] { flex-direction:column; }
   .st-key-workspace > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] { width:100% !important; flex:1 1 100% !important; }
