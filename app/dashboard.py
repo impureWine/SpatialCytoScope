@@ -424,8 +424,18 @@ def main() -> None:
                     violin.add_trace(go.Violin(x=np.tile(show_genes, int(rows.sum())), y=expression[rows].ravel(), name=name_group,
                                      side=side, line_color=color, fillcolor=color, opacity=0.7, points=False, meanline_visible=True,
                                      scalemode="width", spanmode="hard"))
-                chart_style(violin, 220, dark=dark)
-                violin.update_layout(violinmode="overlay", yaxis_title="log1p 表达")
+                chart_style(violin, 310, dark=dark)
+                violin.update_layout(
+                    violinmode="overlay", yaxis_title="log1p 表达",
+                    legend={"orientation": "h", "x": 0, "xanchor": "left", "y": 1.02, "yanchor": "bottom"},
+                    margin={"l": 12, "r": 14, "t": 36, "b": 30},
+                )
+                violin.update_xaxes(
+                    tickmode="array", tickvals=show_genes, ticktext=show_genes,
+                    tickangle=-90, tickfont={"size": 11}, automargin=True,
+                    categoryorder="array", categoryarray=show_genes,
+                )
+                violin.update_yaxes(automargin=True)
                 st.plotly_chart(violin, key="violin", theme=None if dark else "streamlit", width="stretch", config={"displayModeBar": False})
             with st.expander("Top 8 差异表达统计"):
                 statistics = pd.DataFrame(result["differential_genes"])
